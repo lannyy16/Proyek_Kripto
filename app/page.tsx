@@ -3,9 +3,8 @@ import { useCallback, useEffect, useState } from "react";
 import CryptoInspectionPanel from "@/components/CryptoInspectionPanel";
 import { card, input, btn, btn2, download } from "@/components/ui";
 import { generateECDSAKeyPair } from "@/lib/crypto";
-import { supabase } from "@/lib/supabase";
+import { listKeys, publishKey, isShared, type Row } from "@/lib/directory";
 
-type Row = { id: string; owner_name: string; identity_info: string; public_key_jwk: JsonWebKey; fingerprint: string; created_at: string };
 type Keys = Awaited<ReturnType<typeof generateECDSAKeyPair>> & { owner_name: string; identity_info: string };
 
 export default function Home() {
@@ -18,18 +17,13 @@ export default function Home() {
   const [msg, setMsg] = useState("");
 
   const load = useCallback(async () => {
-    const { data, error } = await supabase.from("public_keys").select("*").order("created_at", { ascending: false });
-    if (error) setMsg("Gagal memuat direktori: " + error.message);
-    else setRows(data as Row[]);
+    try { setRows(await listKeys()); }
+    catch (e) { setMsg("Gagal memuat direktori: " + (e as Error).message); }
   }, []);
 
   useEffect(() => {
-    load();
-    const channel = supabase.channel("keys")
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "public_keys" }, load)
-      .subscribe();
-    return () => { supabase.removeChannel(channel); };
-  }, [load]);
+    listKeys().then(setRows).catch((e) => setMsg("Gagal memuat direktori: " + e.message));
+  }, []);
 
   async function generate(e: React.FormEvent) {
     e.preventDefault();
@@ -40,12 +34,16 @@ export default function Home() {
 
   async function publish() {
     if (!keys) return;
-    const { error } = await supabase.from("public_keys").insert({
-      owner_name: keys.owner_name, identity_info: keys.identity_info,
-      public_key_jwk: keys.publicKeyJwk, fingerprint: keys.fingerprint,
-    });
-    setMsg(error ? "Gagal publikasi: " + error.message : "Kunci publik dipublikasikan.");
-    if (!error) load();
+    try {
+      await publishKey({
+        owner_name: keys.owner_name, identity_info: keys.identity_info,
+        public_key_jwk: keys.publicKeyJwk, fingerprint: keys.fingerprint,
+      });
+      setMsg("Kunci publik dipublikasikan.");
+      load();
+    } catch (e) {
+      setMsg("Gagal publikasi: " + (e as Error).message);
+    }
   }
 
   const q = query.toLowerCase();
@@ -76,6 +74,7 @@ export default function Home() {
       )}
       <section className={card}>
         <h2 className="font-semibold">Direktori Kunci Publik</h2>
+        {!isShared && <p className="text-xs text-amber-300">Mode lokal: direktori hanya tersimpan di browser ini. Untuk perangkat lain, gunakan unggah berkas kunci publik.</p>}
         <div className="flex gap-2">
           <input className={input} placeholder="Cari nama atau fingerprint" value={query} onChange={(e) => setQuery(e.target.value)} />
           <button className={btn2} onClick={load}>Refresh</button>

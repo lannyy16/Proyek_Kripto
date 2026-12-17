@@ -3,14 +3,13 @@ import { useEffect, useState } from "react";
 import CryptoInspectionPanel from "@/components/CryptoInspectionPanel";
 import { card, input, btn, btn2, FileInput } from "@/components/ui";
 import { verifyDocument, toPublicJwk, computeFingerprint } from "@/lib/crypto";
-import { supabase } from "@/lib/supabase";
+import { listKeys, type Row } from "@/lib/directory";
 
 type SigFile = {
   algorithm: string; documentName: string; documentSize: number; timestamp: string;
   signer: { name: string; identity: string; publicKeyFingerprint: string };
   signature: { r: string; s: string }; referenceDigestHex: string;
 };
-type Row = { id: string; owner_name: string; fingerprint: string; public_key_jwk: JsonWebKey };
 type Result = Awaited<ReturnType<typeof verifyDocument>> & { jwk: JsonWebKey; fingerprint: string };
 
 export default function VerifyPage() {
@@ -24,10 +23,7 @@ export default function VerifyPage() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    supabase.from("public_keys").select("*").order("created_at", { ascending: false }).then(({ data, error }) => {
-      if (error) setError("Direktori tidak dapat dimuat: " + error.message);
-      else setRows(data as Row[]);
-    });
+    listKeys().then(setRows).catch((e) => setError("Direktori tidak dapat dimuat: " + e.message));
   }, []);
 
   // Kunci publik selalu berasal dari pilihan Bob, bukan dari isi .sig.json
