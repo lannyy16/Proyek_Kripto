@@ -1,21 +1,26 @@
 # Tanda Tangan Digital Dokumen (SHA-256 + ECDSA P-256)
 
-## Deploy ke Vercel (tanpa database)
-1. Unggah semua isi folder ini ke repositori GitHub baru.
-2. Di vercel.com: Add New > Project > pilih repositori > Deploy. Tidak perlu environment variable.
+Kriptografi berjalan di browser (Web Crypto API). Supabase hanya menyimpan direktori kunci publik.
 
-## Jalankan di laptop (Node.js 20.9+)
+## 1. Supabase
+1. Buat proyek di supabase.com (New project, pilih region terdekat, simpan password database).
+2. Buka SQL Editor > New query, tempel isi `supabase/schema.sql`, klik Run.
+3. Buka Project Settings > API Keys (atau Data API), salin Project URL dan anon / publishable key.
+4. Opsional (agar direktori diperbarui otomatis): `alter publication supabase_realtime add table public.public_keys;`
+
+## 2. Jalankan di laptop (Node.js 20.9+)
     npm install
+Salin `.env.local.example` menjadi `.env.local`, isi URL dan key, lalu:
     npm run dev
 Buka http://localhost:3000
 
-## Direktori kunci publik
-Tanpa konfigurasi, direktori disimpan di localStorage (hanya terlihat di browser itu).
-Agar terlihat semua pengguna (opsional): jalankan `supabase/schema.sql` di Supabase, isi
-`NEXT_PUBLIC_SUPABASE_URL` dan `NEXT_PUBLIC_SUPABASE_ANON_KEY` di Vercel, lalu Redeploy.
+## 3. Deploy ke Vercel
+1. Push ke GitHub (`.env.local` tidak ikut karena ada di .gitignore).
+2. Vercel > Add New > Project > Import repositori.
+3. Buka Environment Variables, isi `NEXT_PUBLIC_SUPABASE_URL` dan `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+4. Klik Deploy. Jika variable diisi setelah deploy, lakukan Redeploy.
 
-## Keamanan
-Kunci privat tidak pernah dikirim ke server. Semua hashing, signing, dan verifikasi berjalan di browser.
+Tanpa kedua variable, aplikasi memakai localStorage browser sebagai direktori.
 
 ## Skenario pengujian
 1. Normal: dokumen asli dan kunci publik pemiliknya, hasil VALID.
