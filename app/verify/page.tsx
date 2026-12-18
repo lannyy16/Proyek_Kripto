@@ -2,15 +2,17 @@
 import { useEffect, useState } from "react";
 import CryptoInspectionPanel from "@/components/CryptoInspectionPanel";
 import { card, input, btn, btn2, FileInput } from "@/components/ui";
-import { verifyDocument, toPublicJwk, computeFingerprint } from "@/lib/crypto";
+import { verifyDocument, verifyMetadata, parsePublicKey, computeFingerprint, type Manifest } from "@/lib/crypto";
 import { listKeys, type Row } from "@/lib/directory";
 
 type SigFile = {
   algorithm: string; documentName: string; documentSize: number; timestamp: string;
   signer: { name: string; identity: string; publicKeyFingerprint: string };
-  signature: { r: string; s: string }; referenceDigestHex: string;
+  version?: string; signature: { r: string; s: string }; referenceDigestHex: string;
+  metadataSignature?: { r: string; s: string };
 };
-type Result = Awaited<ReturnType<typeof verifyDocument>> & { jwk: JsonWebKey; fingerprint: string };
+// metadata: null = berkas versi lama (tanpa tanda tangan metadata)
+type Result = Awaited<ReturnType<typeof verifyDocument>> & { jwk: JsonWebKey; fingerprint: string; metadata: boolean | null };
 
 export default function VerifyPage() {
   const [doc, setDoc] = useState<File | null>(null);
@@ -43,7 +45,7 @@ export default function VerifyPage() {
   async function loadPub(f: File | null) {
     reset(); setUploaded(null);
     if (!f) return;
-    try { setUploaded(toPublicJwk(JSON.parse(await f.text()))); }
+    try { setUploaded(await parsePublicKey(await f.text())); }
     catch { setError("Berkas kunci publik tidak valid."); }
   }
 
@@ -52,11 +54,27 @@ export default function VerifyPage() {
     try {
       reset();
       const out = await verifyDocument(await doc.arrayBuffer(), sig.signature.r, sig.signature.s, jwk);
-      setResult({ ...out, jwk, fingerprint: await computeFingerprint(jwk) });
+      const fingerprint = await computeFingerprint(jwk);
+      let metadata: boolean | null = null;
+      if (sig.metadataSignature) {
+        const m: Manifest = {
+          version: sig.version ?? "2.0", algorithm: sig.algorithm, documentName: sig.documentName, documentSize: sig.documentSize,
+          timestamp: sig.timestamp, signerName: sig.signer.name, signerIdentity: sig.signer.identity,
+          fingerprint: sig.signer.publicKeyFingerprint, documentHash: sig.referenceDigestHex,
+        };
+        try { metadata = await verifyMetadata(jwk, m, sig.metadataSignature.r, sig.metadataSignature.s); } catch { metadata = false; }
+      }
+      setResult({ ...out, jwk, fingerprint, metadata });
     } catch (e) { setError("Verifikasi gagal diproses: " + (e as Error).message); }
   }
 
   const sameDigest = result && sig && result.recomputedDigestHex === sig.referenceDigestHex;
+  const metaBad = result?.metadata === false;
+  const ok = !!result && result.valid && !metaBad;
+  const reason = !result ? "" : metaBad && result.valid
+    ? "Tanda tangan dokumen sah, tetapi nama, identitas, atau waktu pada berkas tanda tangan telah diubah."
+    : !sameDigest ? "Isi dokumen berbeda dari saat ditandatangani, atau tanda tangan ini milik dokumen lain."
+    : "Hash dokumen cocok, tetapi tanda tangan tidak sah untuk kunci publik ini: kunci publik salah atau tanda tangan dipalsukan.";
 
   return (
     <>
@@ -69,7 +87,7 @@ export default function VerifyPage() {
             {sig.signer.name} ({sig.signer.identity})<br />
             {sig.documentName}, {sig.documentSize} byte<br />
             {new Date(sig.timestamp).toLocaleString("id-ID")}<br />
-            <span className="text-xs text-slate-400">Metadata ini tidak ikut ditandatangani, jadi hanya informasi.</span>
+            <span className="text-xs text-slate-400">{sig.metadataSignature ? "Metadata ini ditandatangani; keasliannya dicek saat verifikasi." : "Berkas versi lama: metadata tidak ditandatangani, hanya informasi."}</span>
           </p>
         )}
         <p className="text-sm">3. Kunci publik pengirim</p>
@@ -85,14 +103,21 @@ export default function VerifyPage() {
             <option value="">Pilih pengirim</option>
             {rows.map((r) => <option key={r.id} value={r.id}>{r.owner_name} ({r.fingerprint.slice(0, 16)}…)</option>)}
           </select>
-        ) : <FileInput label="Kunci publik (.json)" accept=".json" onFile={loadPub} />}
+        ) : <FileInput label="Kunci publik (.json atau .pem)" accept=".json,.pem" onFile={loadPub} />}
         <button className={btn} disabled={!doc || !sig || !jwk} onClick={verify}>Verifikasi Keaslian Dokumen</button>
         {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
       </div>
       {result && sig && (
         <>
-          <div role="status" className={`rounded-xl p-5 text-lg font-bold ${result.valid ? "bg-emerald-600" : "bg-red-600"}`}>
-            {result.valid ? "VALID: Dokumen Asli & Utuh" : "TIDAK VALID: Dokumen Telah Dimodifikasi / Tanda Tangan Palsu"}
+          <div role="status" className={`rounded-xl p-5 text-lg font-bold ${ok ? "bg-emerald-600" : "bg-red-600"}`}>
+            {ok ? "VALID: Dokumen Asli & Utuh" : metaBad && result.valid ? "TIDAK VALID: Metadata Tanda Tangan Telah Diubah" : "TIDAK VALID: Dokumen Telah Dimodifikasi / Tanda Tangan Palsu"}
+          </div>
+          <div className={card}>
+            <h2 className="text-sm font-semibold">Diagnosis</h2>
+            <p className="text-sm">Integritas dokumen (SHA-256): {sameDigest ? "hash cocok" : "hash berbeda"}</p>
+            <p className="text-sm">Autentikasi ECDSA (v = r): {result.valid ? "sah untuk kunci yang dipilih" : "tidak sah untuk kunci yang dipilih"}</p>
+            <p className="text-sm">Metadata: {result.metadata === null ? "tidak tersedia (berkas lama)" : result.metadata ? "utuh" : "telah diubah"}</p>
+            {!ok && <p className="text-sm text-amber-300">{reason}</p>}
           </div>
           {result.fingerprint !== sig.signer.publicKeyFingerprint && (
             <p className="text-sm text-amber-300">Fingerprint kunci yang dipilih berbeda dengan yang tercantum di berkas tanda tangan.</p>

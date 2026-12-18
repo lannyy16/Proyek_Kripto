@@ -5,7 +5,8 @@ export const btn = "rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold te
 export const btn2 = "rounded-lg border border-slate-600 px-3 py-2 text-sm hover:border-blue-400";
 
 export function download(name: string, data: unknown) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+  const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+  const url = URL.createObjectURL(new Blob([text], { type: typeof data === "string" ? "text/plain" : "application/json" }));
   const a = document.createElement("a");
   a.href = url;
   a.download = name;

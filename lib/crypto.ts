@@ -37,7 +37,9 @@ export async function generateECDSAKeyPair() {
   const pair = await crypto.subtle.generateKey(ALG, true, ["sign", "verify"]);
   const privateKeyJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
   const publicKeyJwk = toPublicJwk(await crypto.subtle.exportKey("jwk", pair.publicKey));
-  return { privateKeyJwk, publicKeyJwk, fingerprint: await computeFingerprint(publicKeyJwk) };
+  const privatePem = toPem(await crypto.subtle.exportKey("pkcs8", pair.privateKey), "PRIVATE KEY");
+  const publicPem = toPem(await crypto.subtle.exportKey("spki", pair.publicKey), "PUBLIC KEY");
+  return { privateKeyJwk, publicKeyJwk, privatePem, publicPem, fingerprint: await computeFingerprint(publicKeyJwk) };
 }
 
 export async function signDocument(fileBuffer: ArrayBuffer, privateKeyJwk: JsonWebKey) {
@@ -68,4 +70,64 @@ export async function verifyDocument(fileBuffer: ArrayBuffer, rHex: string, sHex
     valid, recomputedDigestHex: digest.hex, recomputedDigestBase64: digest.base64,
     rBase64: arrayBufferToBase64(r), sBase64: arrayBufferToBase64(s),
   };
+}
+
+// ---------- Format PEM ----------
+function toPem(der: ArrayBuffer, label: string) {
+  const b64 = arrayBufferToBase64(der).match(/.{1,64}/g)!.join("\n");
+  return `-----BEGIN ${label}-----\n${b64}\n-----END ${label}-----\n`;
+}
+
+function fromPem(text: string, label: string): ArrayBuffer | null {
+  const m = text.match(new RegExp(`-----BEGIN ${label}-----([\\s\\S]+?)-----END ${label}-----`));
+  if (!m) return null;
+  return Uint8Array.from(atob(m[1].replace(/\s+/g, "")), (ch) => ch.charCodeAt(0)).buffer as ArrayBuffer;
+}
+
+// Menerima JWK (.json) atau PEM PKCS#8 (.pem)
+export async function parsePrivateKey(text: string): Promise<JsonWebKey> {
+  const der = fromPem(text, "PRIVATE KEY");
+  if (der) {
+    const key = await crypto.subtle.importKey("pkcs8", der, ALG, true, ["sign"]);
+    return crypto.subtle.exportKey("jwk", key);
+  }
+  const j = JSON.parse(text);
+  if (j.kty !== "EC" || j.crv !== "P-256" || !j.d || !j.x || !j.y) throw new Error("Bukan kunci privat EC P-256");
+  return j;
+}
+
+// Menerima JWK (.json) atau PEM SPKI (.pem)
+export async function parsePublicKey(text: string): Promise<JsonWebKey> {
+  const der = fromPem(text, "PUBLIC KEY");
+  if (der) {
+    const key = await crypto.subtle.importKey("spki", der, ALG, true, ["verify"]);
+    return toPublicJwk(await crypto.subtle.exportKey("jwk", key));
+  }
+  return toPublicJwk(JSON.parse(text));
+}
+
+// ---------- Tanda tangan metadata (berkas versi 2.0) ----------
+export type Manifest = {
+  version: string; algorithm: string; documentName: string; documentSize: number;
+  timestamp: string; signerName: string; signerIdentity: string; fingerprint: string; documentHash: string;
+};
+// Array berurutan = representasi kanonis yang sama di sisi penanda tangan dan verifikator
+const manifestBytes = (m: Manifest) =>
+  new TextEncoder().encode(JSON.stringify([m.version, m.algorithm, m.documentName, m.documentSize, m.timestamp, m.signerName, m.signerIdentity, m.fingerprint, m.documentHash]));
+
+async function importPriv(j: JsonWebKey) {
+  return crypto.subtle.importKey("jwk", { ...toPublicJwk(j), d: j.d }, ALG, false, ["sign"]);
+}
+
+export async function signMetadata(privateKeyJwk: JsonWebKey, m: Manifest) {
+  const sig = new Uint8Array(await crypto.subtle.sign(SIGN, await importPriv(privateKeyJwk), manifestBytes(m)));
+  return { r: arrayBufferToHex(sig.slice(0, 32)), s: arrayBufferToHex(sig.slice(32)) };
+}
+
+export async function verifyMetadata(publicKeyJwk: JsonWebKey, m: Manifest, r: string, s: string) {
+  const sig = new Uint8Array(64);
+  sig.set(hexToUint8Array(r), 0);
+  sig.set(hexToUint8Array(s), 32);
+  const key = await crypto.subtle.importKey("jwk", toPublicJwk(publicKeyJwk), ALG, false, ["verify"]);
+  return crypto.subtle.verify(SIGN, key, sig, manifestBytes(m));
 }

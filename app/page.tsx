@@ -66,6 +66,8 @@ export default function Home() {
             <div className="flex flex-wrap gap-2">
               <button className={btn} onClick={() => download("private-key.json", { ...keys.privateKeyJwk, ...meta })}>Unduh Kunci Privat (.json)</button>
               <button className={btn2} onClick={() => download("public-key.json", { ...keys.publicKeyJwk, ...meta })}>Unduh Kunci Publik (.json)</button>
+              <button className={btn2} onClick={() => download("private-key.pem", keys.privatePem)}>Unduh Kunci Privat (.pem)</button>
+              <button className={btn2} onClick={() => download("public-key.pem", keys.publicPem)}>Unduh Kunci Publik (.pem)</button>
               <button className={btn2} onClick={publish}>Publikasikan Kunci Publik ke Direktori</button>
             </div>
           </div>

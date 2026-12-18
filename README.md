@@ -26,3 +26,8 @@ Tanpa kedua variable, aplikasi memakai localStorage browser sebagai direktori.
 1. Normal: dokumen asli dan kunci publik pemiliknya, hasil VALID.
 2. Dokumen ditambah satu spasi, hasil TIDAK VALID.
 3. Kunci publik orang lain, hasil TIDAK VALID.
+
+## Format berkas
+- Kunci: JWK (.json) atau PEM (.pem; PKCS#8 untuk privat, SPKI untuk publik).
+- Tanda tangan (.sig.json, versi 2.0): `signature` (r, s) atas isi dokumen dan `metadataSignature` atas nama dokumen, penanda tangan, waktu, dan hash. Berkas versi 1.0 tanpa `metadataSignature` tetap bisa diverifikasi.
+- Hasil verifikasi menampilkan diagnosis: integritas hash, autentikasi ECDSA, dan keutuhan metadata.
